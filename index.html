@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Rock</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradient(#bfe3ff, #eaf6ff); font-family: system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  #ui { position: fixed; top: 16px; left: 16px; display: flex; gap: 10px; align-items: center; }
+  button { font-size: 18px; font-weight: 700; padding: 12px 22px; border: none; border-radius: 12px; background: #6b5b4b; color: #fff; cursor: pointer; box-shadow: 0 4px 0 #3f352b; }
+  button:active { transform: translateY(3px); box-shadow: 0 1px 0 #3f352b; }
+  #count { font-size: 16px; color: #3f352b; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <button id="add">Add Rocks</button>
+  <span id="count"></span>
+</div>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const countEl = document.getElementById('count');
+let W, H, dpr;
+const GROUND = 40;
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const GRAVITY = 1800, BOUNCE = 0.35, FRICTION = 0.985;
+const rocks = [];
+
+function makeRock(x, y) {
+  const r = 22 + Math.random() * 28;
+  const pts = [], n = 9 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    pts.push([Math.cos(a) * r * (0.82 + Math.random() * 0.18), Math.sin(a) * r * (0.82 + Math.random() * 0.18)]);
+  }
+  const shade = 100 + Math.floor(Math.random() * 50);
+  const spots = Array.from({ length: 3 }, () => [(Math.random() - 0.5) * r, (Math.random() - 0.5) * r, 2 + Math.random() * r * 0.15]);
+  rocks.push({ x, y, vx: (Math.random() - 0.5) * 200, vy: 0, r, m: r * r, angle: 0, spin: (Math.random() - 0.5) * 4, pts, spots,
+    color: `rgb(${shade},${shade - 10},${shade - 22})`, dark: `rgb(${shade - 40},${shade - 48},${shade - 58})` });
+  countEl.textContent = rocks.length + (rocks.length === 1 ? ' rock' : ' rocks');
+}
+
+document.getElementById('add').addEventListener('click', () => makeRock(W * (0.2 + Math.random() * 0.6), -60));
+for (let i = 0; i < 3; i++) makeRock(W * (0.3 + i * 0.2), H * 0.3);
+
+// Dragging
+let drag = null;
+function pointer(e) { return { x: e.clientX, y: e.clientY }; }
+canvas.addEventListener('pointerdown', e => {
+  const p = pointer(e);
+  for (let i = rocks.length - 1; i >= 0; i--) {
+    const k = rocks[i];
+    if (Math.hypot(p.x - k.x, p.y - k.y) < k.r) {
+      rocks.splice(i, 1); rocks.push(k); // bring to front
+      drag = { rock: k, ox: k.x - p.x, oy: k.y - p.y, tx: p.x, ty: p.y };
+      canvas.setPointerCapture(e.pointerId);
+      canvas.classList.add('dragging');
+      break;
+    }
+  }
+});
+canvas.addEventListener('pointermove', e => { if (drag) { const p = pointer(e); drag.tx = p.x; drag.ty = p.y; } });
+function endDrag() { drag = null; canvas.classList.remove('dragging'); }
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+function step(dt) {
+  for (const k of rocks) {
+    if (drag && drag.rock === k) {
+      // Follow the pointer with velocity so you can throw rocks
+      const nx = drag.tx + drag.ox, ny = drag.ty + drag.oy;
+      k.vx = (nx - k.x) / dt; k.vy = (ny - k.y) / dt;
+      k.x = nx; k.y = ny;
+      continue;
+    }
+    k.vy += GRAVITY * dt;
+    k.vx *= FRICTION; k.vy *= FRICTION;
+    k.x += k.vx * dt; k.y += k.vy * dt;
+    k.angle += k.spin * dt;
+  }
+  // Rock vs rock collisions
+  for (let iter = 0; iter < 3; iter++) {
+    for (let i = 0; i < rocks.length; i++) for (let j = i + 1; j < rocks.length; j++) {
+      const a = rocks[i], b = rocks[j];
+      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 0.01, min = a.r + b.r;
+      if (dist >= min) continue;
+      const nx = dx / dist, ny = dy / dist, overlap = min - dist;
+      const aFixed = drag && drag.rock === a, bFixed = drag && drag.rock === b;
+      const ima = aFixed ? 0 : 1 / a.m, imb = bFixed ? 0 : 1 / b.m, sum = ima + imb;
+      if (!sum) continue;
+      a.x -= nx * overlap * ima / sum; a.y -= ny * overlap * ima / sum;
+      b.x += nx * overlap * imb / sum; b.y += ny * overlap * imb / sum;
+      const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (rv < 0) {
+        const jImp = -(1 + BOUNCE) * rv / sum;
+        a.vx -= jImp * ima * nx; a.vy -= jImp * ima * ny;
+        b.vx += jImp * imb * nx; b.vy += jImp * imb * ny;
+        const tang = (b.vx - a.vx) * -ny + (b.vy - a.vy) * nx;
+        a.spin += tang * 0.002; b.spin -= tang * 0.002;
+      }
+    }
+  }
+  // Walls and ground
+  for (const k of rocks) {
+    const floor = H - GROUND;
+    if (k.y + k.r > floor) {
+      k.y = floor - k.r;
+      if (k.vy > 0) k.vy = -k.vy * BOUNCE;
+      k.vx *= 0.9; k.spin = k.vx / k.r;
+    }
+    if (k.x - k.r < 0) { k.x = k.r; k.vx = Math.abs(k.vx) * BOUNCE; }
+    if (k.x + k.r > W) { k.x = W - k.r; k.vx = -Math.abs(k.vx) * BOUNCE; }
+  }
+}
+
+function drawRock(k) {
+  ctx.save();
+  ctx.translate(k.x, k.y); ctx.rotate(k.angle);
+  ctx.beginPath();
+  k.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath();
+  const g = ctx.createRadialGradient(-k.r * 0.3, -k.r * 0.3, k.r * 0.1, 0, 0, k.r);
+  g.addColorStop(0, k.color); g.addColorStop(1, k.dark);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(40,30,20,0.6)'; ctx.stroke();
+  ctx.fillStyle = 'rgba(40,30,20,0.25)';
+  for (const [x, y, s] of k.spots) { ctx.beginPath(); ctx.arc(x, y, s, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#7cb35a'; ctx.fillRect(0, H - GROUND, W, GROUND);
+  ctx.fillStyle = '#5e9443'; ctx.fillRect(0, H - GROUND, W, 6);
+  for (const k of rocks) drawRock(k);
+}
+
+let last = performance.now();
+function loop(now) {
+  let dt = Math.min((now - last) / 1000, 1 / 30); last = now;
+  const sub = 4;
+  for (let i = 0; i < sub; i++) step(dt / sub);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
